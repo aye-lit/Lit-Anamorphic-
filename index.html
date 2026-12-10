@@ -64,7 +64,7 @@
 <div class="app">
   <aside class="side">
     <h1>Dual-View Word Generator</h1>
-    <p class="sub">One word from the front, another from the side. Type two words with the same number of letters, then download the STL.</p>
+    <p class="sub">One word from the front, another from the side. Type any two words, then download the STL. If one word is shorter, its letters get wider so both words run the same length.</p>
 
     <div class="words">
       <label for="wa">Front word <span class="tag f">front</span></label>
@@ -313,9 +313,11 @@ Module().then(m => { m.setup(); wasm = m; rebuild(); })
 
 // ===== Dual-view word core: manifold-3d geometry (shared by app + tests) =====
 // wasm = initialised manifold-3d module; THREE = three.js namespace; font = THREE Font
+// Words may have different letter counts: both words are spread over the same
+// length, and every front letter is paired with each side letter whose slot overlaps it.
 function buildDualView(wasm, THREE, font, wordA, wordB, o) {
   const opts = Object.assign({
-    height: 30, width: 24, gap: 2, base: true, baseThickness: 2,
+    height: 30, width: 24, gap: 2, base: true, baseStyle: 'round', baseThickness: 2,
     stretch: 1.6, curveSegments: 10
   }, o || {});
   const { CrossSection, Manifold } = wasm;
@@ -324,13 +326,16 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
   try {
     const A = [...wordA], B = [...wordB];
     if (!A.length || !B.length) throw new Error('Type a word in both boxes.');
-    if (A.length !== B.length) throw new Error(`Both words need the same number of letters (now ${A.length} and ${B.length}).`);
-    const H = opts.height, W = opts.width, s = W + opts.gap;
-    const D = W + 4;                    // extrusion longer than the other letter's width
-    const e = Math.max(0.2, H * 0.01);  // side letter a hair taller: no coplanar tops
+    if (A.every(c => c === ' ') || B.every(c => c === ' ')) throw new Error('Type a word in both boxes.');
+    const n = A.length, m = B.length, H = opts.height, g = opts.gap;
+    const L = Math.max(n, m) * (opts.width + g);   // both words run the same length
+    const cx = L / n, cz = L / m;                   // slot size for front / side letters
+    const e = Math.max(0.2, H * 0.01);              // side letters a hair taller: no coplanar tops
+    const xc = i => (i + 0.5) * cx;                 // front letter i centre (x)
+    const zc = j => -(j + 0.5) * cz;                // side letter j centre (z)
 
-    // glyph -> CrossSection fitted to x in [-W/2,W/2], y in [y0,y1]
-    const glyph = (ch, y0, y1) => {
+    // glyph -> CrossSection fitted to x in [-w/2,w/2], y in [y0,y1]
+    const glyph = (ch, w, y0, y1) => {
       const shapes = font.generateShapes(ch, 100);
       const contours = [];
       for (const sh of shapes) {
@@ -350,59 +355,62 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
       const b = cs.bounds();
       const bw = b.max[0] - b.min[0], bh = b.max[1] - b.min[1];
       const sy = (y1 - y0) / bh;
-      // fill the cell width, but never stretch a letter wider than `stretch` x its natural shape
-      const sx = Math.min(W / bw, sy * opts.stretch);
+      // fill the slot width, but never stretch a letter wider than `stretch` x its natural shape
+      const sx = Math.min(w / bw, sy * opts.stretch);
       return keep(keep(keep(cs.translate([-(b.min[0] + b.max[0]) / 2, -b.min[1]]))
         .scale([sx, sy])).translate([0, y0]));
     };
+    const ga = A.map(ch => ch === ' ' ? null : glyph(ch, cx - g, 0, H));
+    const gb = B.map(ch => ch === ' ' ? null : glyph(ch, cz - g, -e, H + e));
+    A.forEach((ch, i) => { if (ch !== ' ' && !ga[i]) throw new Error(`This font has no shape for "${ch}".`); });
+    B.forEach((ch, j) => { if (ch !== ' ' && !gb[j]) throw new Error(`This font has no shape for "${ch}".`); });
+
+    // which slots overlap along the shared length
+    const eps = 1e-6;
+    const pairs = [];
+    for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) {
+      const lo = Math.max(i * cx, j * cz), hi = Math.min((i + 1) * cx, (j + 1) * cz);
+      if (hi - lo > eps * L) pairs.push([i, j]);
+    }
+    // every letter needs at least one real letter across from it, or it would vanish
+    for (let i = 0; i < n; i++) if (ga[i] && !pairs.some(([a, b]) => a === i && gb[b]))
+      throw new Error(`Front letter "${A[i]}" lines up with only a space in the side word.`);
+    for (let j = 0; j < m; j++) if (gb[j] && !pairs.some(([a, b]) => b === j && ga[a]))
+      throw new Error(`Side letter "${B[j]}" lines up with only a space in the front word.`);
 
     const SIDE = [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1]; // x'=z, z'=-x (reads from +X)
-    const parts = [];
-    for (let i = 0; i < A.length; i++) {
-      if (A[i] === ' ' && B[i] === ' ') continue;
-      if (A[i] === ' ' || B[i] === ' ') throw new Error(`Letter ${i + 1}: a space has to line up with a space in the other word.`);
-      const ca = glyph(A[i], 0, H), cb = glyph(B[i], -e, H + e);
-      if (!ca || !cb) throw new Error(`This font has no shape for "${!ca ? A[i] : B[i]}".`);
-      const ma = keep(ca.extrude(D, 0, 0, [1, 1], true));
-      const mb = keep(keep(cb.extrude(D, 0, 0, [1, 1], true)).transform(SIDE));
+    const parts = [], cells = [];
+    for (const [i, j] of pairs) {
+      if (!ga[i] || !gb[j]) continue;
+      const ma = keep(keep(ga[i].extrude(cz + 4, 0, 0, [1, 1], true)).translate([xc(i), 0, zc(j)]));
+      const mb = keep(keep(keep(gb[j].extrude(cx + 4, 0, 0, [1, 1], true)).transform(SIDE)).translate([xc(i), 0, zc(j)]));
       const piece = keep(ma.intersect(mb));
-      if (piece.isEmpty()) throw new Error(`Letters "${A[i]}" and "${B[i]}" don't overlap.`);
-      parts.push(keep(piece.translate([i * s, 0, -i * s])));
+      if (piece.isEmpty()) continue;
+      parts.push(piece);
+      cells.push([i, j]);
     }
     if (!parts.length) throw new Error('Nothing to build.');
 
     if (opts.base) {
-      const n = A.length, t = opts.baseThickness, ov = Math.min(0.6, H * 0.02);
-      const m = opts.baseMargin != null ? opts.baseMargin : Math.min(3, W * 0.15);
+      const t = opts.baseThickness, ov = Math.min(0.6, H * 0.02);
+      const mg = opts.baseMargin != null ? opts.baseMargin : Math.min(3, Math.min(cx, cz) * 0.15);
       const style = opts.baseStyle || 'round';
       let bcs;
-      if (style === 'stair') {
-        const c = m, hs = s / 2 + c, L = (n - 1) * s;
-        const P = [[-hs, -hs]];
-        for (let i = 0; i < n; i++) {
-          const cx = i * s;
-          P.push([cx + hs, cx - hs]);
-          if (i < n - 1) P.push([cx + hs, (i + 1) * s - hs]);
+      if (style === 'rect') {
+        // one straight bar along the diagonal that covers every letter slot (outline in (x, -z))
+        let dMax = 0, aMin = Infinity, aMax = -Infinity;
+        for (const [i, j] of cells) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+          const X = xc(i) + sx * (cx - g) / 2, Y = -zc(j) + sz * (cz - g) / 2;
+          dMax = Math.max(dMax, Math.abs(X - Y) / Math.SQRT2);
+          const a = (X + Y) / Math.SQRT2; aMin = Math.min(aMin, a); aMax = Math.max(aMax, a);
         }
-        P.push([L + hs, L + hs]);
-        for (let i = n - 1; i >= 0; i--) {
-          const cx = i * s;
-          P.push([cx - hs, cx + hs]);
-          if (i > 0) P.push([cx - hs, (i - 1) * s + hs]);
-        }
-        bcs = keep(new CrossSection([P]));
-      } else if (style === 'rect') {
-        // one straight bar along the diagonal, wide enough to hold every letter
-        const L = (n - 1) * s * Math.SQRT2, hw = W * Math.SQRT2 / 2 + m, hl = L / 2 + W * Math.SQRT2 / 2 + m;
-        const r0 = keep(CrossSection.square([2 * hl, 2 * hw], true));
-        bcs = keep(keep(r0.rotate(45)).translate([(n - 1) * s / 2, (n - 1) * s / 2]));
+        const hw = dMax + mg, len = aMax - aMin + 2 * mg, mid = (aMin + aMax) / 2 / Math.SQRT2;
+        bcs = keep(keep(keep(CrossSection.square([len, 2 * hw], true)).rotate(45)).translate([mid, mid]));
       } else {
         // footprint of the letters, joined into one convex outline
         const TOP = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1]; // (x,y,z)->(x,-z,y)
-        const foot = keep(keep(Manifold.union(parts.slice())).transform(TOP)).project();
-        keep(foot);
-        const hull = keep(foot.hull());
-        bcs = keep(hull.offset(m, style === 'round' ? 'Round' : 'Miter', 2, 48));
+        const foot = keep(keep(keep(Manifold.union(parts.slice())).transform(TOP)).project());
+        bcs = keep(keep(foot.hull()).offset(mg, style === 'round' ? 'Round' : 'Miter', 2, 48));
       }
       // (x, y, z) -> (x, z - t, -y): extrusion points up, outline lies flat
       parts.push(keep(keep(bcs.extrude(t + ov)).transform([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, -t, 0, 1])));
@@ -415,14 +423,14 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
       const v = tv[k] * np;
       pos[k * 3] = vp[v]; pos[k * 3 + 1] = vp[v + 1]; pos[k * 3 + 2] = vp[v + 2];
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.computeBoundingBox();
-    const bb = g.boundingBox;
-    g.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
-    g.computeVertexNormals();
-    g.computeBoundingBox();
-    return { geometry: g, triangles: tv.length / 3 };
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    geo.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
+    geo.computeVertexNormals();
+    geo.computeBoundingBox();
+    return { geometry: geo, triangles: tv.length / 3 };
   } finally {
     for (const x of trash) { try { x.delete(); } catch (_) {} }
   }
