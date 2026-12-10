@@ -314,7 +314,8 @@ Module().then(m => { m.setup(); wasm = m; rebuild(); })
 // ===== Dual-view word core: manifold-3d geometry (shared by app + tests) =====
 // wasm = initialised manifold-3d module; THREE = three.js namespace; font = THREE Font
 // Words may have different letter counts: every letter keeps the same size, and each
-// front letter is paired with the side letters at the same relative spot along the word.
+// letter of the longer word gets exactly one partner at the same relative spot in the shorter word,
+// so only (longer - shorter) letters of the shorter word are used twice.
 function buildDualView(wasm, THREE, font, wordA, wordB, o) {
   const opts = Object.assign({
     height: 30, width: 24, gap: 2, base: true, baseStyle: 'round', baseThickness: 2,
@@ -367,7 +368,14 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
     // which slots overlap along the shared length
     const eps = 1e-6;
     const pairs = [];
-    for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) {
+    if (opts.pairing !== 'all') {
+      // each letter of the longer word gets exactly one partner in the shorter word
+      const lng = Math.max(n, m), sht = Math.min(n, m);
+      for (let k = 0; k < lng; k++) {
+        const p = Math.min(sht - 1, Math.floor((k + 0.5) * sht / lng));
+        pairs.push(n >= m ? [k, p] : [p, k]);
+      }
+    } else for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) {
       // compare positions as fractions of each word's length
       const lo = Math.max(i / n, j / m), hi = Math.min((i + 1) / n, (j + 1) / m);
       if (hi - lo > eps) pairs.push([i, j]);
