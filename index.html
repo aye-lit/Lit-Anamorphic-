@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dual-View Word Generator · Aye! Lit Innovations</title>
+<meta name="claude:search" content="A 3D-print generator for dual-view word sculptures that read as one word from the front and another from the side. Type two words, pick a font and sizes, rotate the live 3D preview, and download an STL. Dark tool layout with an orange model on a print-bed grid.">
+<script>if (window.parent !== window) document.documentElement.classList.add('embed');</script>
+<style>
+  :root{--bg:#14161c;--panel:#1d2029;--line:#2c3040;--text:#eef0f5;--muted:#9aa1b4;--accent:#ff7a2f;--accent2:#ffb347;--err:#ff6b6b}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  .app{display:grid;grid-template-columns:340px 1fr;height:100vh;min-height:560px}
+  .side{background:var(--panel);border-right:1px solid var(--line);padding:18px;overflow:auto}
+  h1{font-size:20px;margin:0 0 2px;letter-spacing:.2px}
+  .sub{color:var(--muted);font-size:13px;margin:0 0 16px}
+  label{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin:14px 0 6px}
+  input[type=text]{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#11131a;color:var(--text);font-size:20px;font-weight:700;letter-spacing:2px}
+  input[type=text]:focus{outline:2px solid var(--accent);border-color:transparent}
+  .words{display:grid;gap:4px}
+  .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;margin-left:6px;vertical-align:1px}
+  .tag.f{background:#ff7a2f33;color:var(--accent)} .tag.s{background:#4aa3ff33;color:#7cc0ff}
+  select{width:100%;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:#11131a;color:var(--text);font-size:14px}
+  .row{display:flex;align-items:center;gap:10px}
+  .row input[type=range]{flex:1;accent-color:var(--accent)}
+  .val{min-width:58px;text-align:right;font-variant-numeric:tabular-nums;color:var(--text);font-size:14px}
+  .check{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:14px;color:var(--text);text-transform:none;letter-spacing:0}
+  .check input{accent-color:var(--accent);width:18px;height:18px}
+  .btn{display:block;width:100%;padding:13px;border:0;border-radius:12px;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#1a1206;font-weight:800;font-size:16px;cursor:pointer;margin-top:18px}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .msg{min-height:20px;margin-top:10px;font-size:13px;color:var(--muted)}
+  .msg.err{color:var(--err)}
+  .stats{font-size:13px;color:var(--muted);margin-top:4px}
+  .upload{font-size:12px;color:var(--muted);margin-top:6px}
+  .upload input{font-size:12px;color:var(--muted);max-width:100%}
+  .view{position:relative;min-height:340px}
+  #c{display:block;width:100%;height:100%;touch-action:none}
+  .views{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;gap:6px;background:#0009;padding:5px;border-radius:12px;backdrop-filter:blur(6px)}
+  .views button{border:0;background:transparent;color:var(--text);padding:7px 12px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer}
+  .views button.on{background:var(--accent);color:#1a1206}
+  .hint{position:absolute;bottom:10px;left:0;right:0;text-align:center;color:var(--muted);font-size:12px;pointer-events:none}
+  .busy{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:var(--muted);font-size:14px;background:#14161c99}
+  .busy.on{display:flex}
+  .foot{margin-top:18px;font-size:11px;color:#6d7386}
+  .foot a{color:var(--accent)}
+  .embed .app{height:740px;min-height:0}
+  @media (max-width:760px){
+    .app{grid-template-columns:1fr;grid-template-rows:auto auto;height:auto}
+    .view{height:62vh;order:-1}
+    .side{border-right:0;border-top:1px solid var(--line)}
+    .embed .app{height:auto}
+    .embed .view{height:440px}
+  }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "manifold-3d": "https://cdn.jsdelivr.net/npm/manifold-3d@4.0.0/manifold.js"
+} }
+</script>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <h1>Dual-View Word Generator</h1>
+    <p class="sub">One word from the front, another from the side. Type two words with the same number of letters, then download the STL.</p>
+
+    <div class="words">
+      <label for="wa">Front word <span class="tag f">front</span></label>
+      <input id="wa" type="text" value="LOVE" maxlength="12" autocomplete="off" spellcheck="false">
+      <label for="wb">Side word <span class="tag s">side</span></label>
+      <input id="wb" type="text" value="KATE" maxlength="12" autocomplete="off" spellcheck="false">
+    </div>
+    <label class="check"><input id="caps" type="checkbox" checked> All capitals (recommended)</label>
+
+    <label for="font">Font</label>
+    <select id="font">
+      <option value="helvetiker_bold">Bold Sans (Helvetiker)</option>
+      <option value="optimer_bold">Bold Rounded (Optimer)</option>
+      <option value="gentilis_bold">Bold Serif (Gentilis)</option>
+      <option value="custom" disabled>Your font (upload below)</option>
+    </select>
+    <div class="upload">Or use your own bold font: <input id="ttf" type="file" accept=".ttf,.otf"></div>
+
+    <label>Letter height</label>
+    <div class="row"><input id="h" type="range" min="10" max="100" step="1" value="30"><span class="val" id="hv"></span></div>
+    <label>Letter width</label>
+    <div class="row"><input id="w" type="range" min="50" max="110" step="1" value="80"><span class="val" id="wv"></span></div>
+    <label>Gap between letters</label>
+    <div class="row"><input id="g" type="range" min="0" max="10" step="0.5" value="2"><span class="val" id="gv"></span></div>
+
+    <label class="check"><input id="base" type="checkbox" checked> Base plate (holds letters together)</label>
+    <label>Base thickness</label>
+    <div class="row"><input id="bt" type="range" min="1" max="6" step="0.5" value="2"><span class="val" id="btv"></span></div>
+
+    <button class="btn" id="dl" disabled>Download STL</button>
+    <div class="msg" id="msg">Loading…</div>
+    <div class="stats" id="stats"></div>
+    <div class="foot">Free for personal use, not for resale. Made by <a href="https://www.ayelit.com" target="_top">Aye! Lit Innovations</a>.</div>
+  </aside>
+  <main class="view">
+    <canvas id="c"></canvas>
+    <div class="views">
+      <button data-v="front" class="on">Front</button>
+      <button data-v="side">Side</button>
+      <button data-v="iso">3/4</button>
+      <button data-v="spin">Spin</button>
+    </div>
+    <div class="busy" id="busy">Building…</div>
+    <div class="hint">Drag to rotate · pinch or scroll to zoom</div>
+  </main>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { FontLoader } from 'three/addons/loaders/FontLoader.js';
+import { TTFLoader } from 'three/addons/loaders/TTFLoader.js';
+import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+import Module from 'manifold-3d';
+
+const $ = (id) => document.getElementById(id);
+const FONT_BASE = 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/fonts/';
+const fonts = {};
+let wasm, current = null, customFont = null;
+
+// ---------- scene ----------
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x14161c);
+const camera = new THREE.PerspectiveCamera(22, 1, 1, 5000);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x30343f, 1.6));
+const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(1, 1.6, 1.2); scene.add(key);
+const fill = new THREE.DirectionalLight(0xffd9b8, 0.6); fill.position.set(-1.2, 0.4, -0.6); scene.add(fill);
+const material = new THREE.MeshStandardMaterial({ color: 0xff8a3d, roughness: 0.55, metalness: 0.05 });
+const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
+scene.add(mesh);
+let grid = null;
+
+function resize() {
+  const r = canvas.parentElement.getBoundingClientRect();
+  renderer.setSize(r.width, r.height, false);
+  camera.aspect = r.width / Math.max(1, r.height);
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(canvas.parentElement);
+
+// ---------- camera views ----------
+let view = 'iso', spinT = 0, anim = null, fitDist = 300, target = new THREE.Vector3();
+function camPos(az, el) {
+  const a = THREE.MathUtils.degToRad(az), e = THREE.MathUtils.degToRad(el);
+  return new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)).multiplyScalar(fitDist).add(target);
+}
+const VIEWS = { front: [0, 0], side: [90, 0], iso: [45, 24] };
+function setView(v, instant) {
+  view = v;
+  document.querySelectorAll('.views button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  if (v === 'spin') { spinT = 0; anim = null; return; }
+  const [az, el] = VIEWS[v];
+  const to = camPos(az, el);
+  if (instant) { camera.position.copy(to); controls.target.copy(target); return; }
+  anim = { from: camera.position.clone(), to, fromT: controls.target.clone(), t: 0 };
+}
+document.querySelectorAll('.views button').forEach(b => b.onclick = () => setView(b.dataset.v));
+controls.addEventListener('start', () => {
+  anim = null;
+  if (view !== 'free') { view = 'free'; document.querySelectorAll('.views button').forEach(b => b.classList.remove('on')); }
+});
+
+const clock = new THREE.Clock();
+function loop() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (view === 'spin') {
+    spinT += dt;
+    // sweep front -> side and back, pausing at each end so the words snap in
+    const p = (spinT % 8) / 8;
+    const k = p < 0.15 ? 0 : p < 0.5 ? (p - 0.15) / 0.35 : p < 0.65 ? 1 : 1 - (p - 0.65) / 0.35;
+    const s = k * k * (3 - 2 * k);
+    camera.position.copy(camPos(90 * s, 0));
+    controls.target.copy(target);
+  } else if (anim) {
+    anim.t = Math.min(1, anim.t + dt * 2.2);
+    const s = anim.t * anim.t * (3 - 2 * anim.t);
+    // move along an arc around the target
+    const a = anim.from.clone().sub(target), b = anim.to.clone().sub(target);
+    const sa = new THREE.Spherical().setFromVector3(a), sb = new THREE.Spherical().setFromVector3(b);
+    let dth = sb.theta - sa.theta; if (dth > Math.PI) dth -= 2 * Math.PI; if (dth < -Math.PI) dth += 2 * Math.PI;
+    const sp = new THREE.Spherical(sa.radius + (sb.radius - sa.radius) * s, sa.phi + (sb.phi - sa.phi) * s, sa.theta + dth * s);
+    camera.position.setFromSpherical(sp).add(target);
+    controls.target.lerpVectors(anim.fromT, target, s);
+    if (anim.t >= 1) anim = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+
+// ---------- fonts ----------
+function loadFont(name) {
+  if (fonts[name]) return Promise.resolve(fonts[name]);
+  return new Promise((res, rej) => new FontLoader().load(FONT_BASE + name + '.typeface.json', f => res(fonts[name] = f), undefined, rej));
+}
+$('ttf').onchange = (ev) => {
+  const file = ev.target.files[0]; if (!file) return;
+  const fr = new FileReader();
+  fr.onload = () => {
+    try {
+      const json = new TTFLoader().parse(fr.result);
+      customFont = new FontLoader().parse(json);
+      const opt = $('font').querySelector('option[value=custom]');
+      opt.disabled = false; opt.textContent = 'Your font: ' + file.name;
+      $('font').value = 'custom';
+      schedule();
+    } catch (e) { setMsg('Could not read that font file. Try a .ttf or .otf.', true); }
+  };
+  fr.readAsArrayBuffer(file);
+};
+
+// ---------- UI ----------
+const fmt = { h: v => v + ' mm', w: v => v + '%', g: v => v + ' mm', bt: v => v + ' mm' };
+for (const id of Object.keys(fmt)) {
+  const el = $(id), out = $(id + 'v');
+  const upd = () => { out.textContent = fmt[id](el.value); };
+  el.addEventListener('input', () => { upd(); schedule(); }); upd();
+}
+for (const id of ['wa', 'wb']) $(id).addEventListener('input', schedule);
+for (const id of ['caps', 'base', 'font']) $(id).addEventListener('change', schedule);
+$('base').addEventListener('change', () => { $('bt').disabled = !$('base').checked; });
+
+function setMsg(t, err) { const m = $('msg'); m.textContent = t; m.classList.toggle('err', !!err); }
+let timer = null;
+function schedule() { clearTimeout(timer); timer = setTimeout(rebuild, 220); }
+
+async function rebuild() {
+  if (!wasm) return;
+  let a = $('wa').value.replace(/\s+/g, ' ').trim(), b = $('wb').value.replace(/\s+/g, ' ').trim();
+  if ($('caps').checked) { a = a.toUpperCase(); b = b.toUpperCase(); }
+  const fsel = $('font').value;
+  let font;
+  try { font = fsel === 'custom' ? customFont : await loadFont(fsel); }
+  catch (e) { setMsg('Could not load the font. Check your connection.', true); return; }
+  const H = +$('h').value;
+  const opts = { height: H, width: H * +$('w').value / 100, gap: +$('g').value, base: $('base').checked, baseThickness: +$('bt').value };
+  $('busy').classList.add('on');
+  await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+  try {
+    const r = buildDualView(wasm, THREE, font, a, b, opts);
+    const first = !current;
+    mesh.geometry.dispose();
+    mesh.geometry = r.geometry;
+    current = { geometry: r.geometry, a, b };
+    const bb = r.geometry.boundingBox, size = bb.getSize(new THREE.Vector3());
+    $('stats').textContent = `Size ${size.x.toFixed(1)} × ${size.z.toFixed(1)} mm footprint, ${size.y.toFixed(1)} mm tall · ${r.triangles.toLocaleString()} triangles`;
+    setMsg(`Front reads “${a}”, side reads “${b}”.`);
+    $('dl').disabled = false;
+    // print bed grid + camera fit
+    if (grid) { scene.remove(grid); grid.geometry.dispose(); }
+    const span = Math.ceil(Math.max(size.x, size.z) * 1.6 / 10) * 10;
+    grid = new THREE.GridHelper(span, span / 10, 0x3a3f52, 0x262a36); scene.add(grid);
+    target.set(0, size.y / 2, 0);
+    const radius = bb.getBoundingSphere(new THREE.Sphere()).radius;
+    fitDist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * (camera.aspect < 1 ? 1.15 / camera.aspect : 1.05);
+    if (first) setView('iso', true);
+    else if (view !== 'free' && view !== 'spin') setView(view);
+    else controls.target.copy(target);
+  } catch (e) {
+    setMsg(e.message || String(e), true);
+    $('dl').disabled = true;
+  } finally { $('busy').classList.remove('on'); }
+}
+
+$('dl').onclick = () => {
+  if (!current) return;
+  // STL is Z-up for slicers: rotate Y-up -> Z-up
+  const g = current.geometry.clone();
+  g.rotateX(Math.PI / 2);
+  const data = new STLExporter().parse(new THREE.Mesh(g), { binary: true });
+  g.dispose();
+  const clean = s => s.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'word';
+  const blob = new Blob([data], { type: 'model/stl' });
+  const url = URL.createObjectURL(blob);
+  const aEl = document.createElement('a');
+  aEl.href = url; aEl.download = `DualView-${clean(current.a)}-${clean(current.b)}.stl`;
+  document.body.appendChild(aEl); aEl.click(); aEl.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+};
+
+// ---------- embed: tell the store page how tall to make the frame ----------
+let lastH = 0;
+function postHeight() {
+  if (window.parent === window) return;
+  const h = Math.ceil(document.querySelector('.app').getBoundingClientRect().height);
+  if (h && h !== lastH) { lastH = h; window.parent.postMessage({ anamorphicHeight: h }, '*'); }
+}
+new ResizeObserver(postHeight).observe(document.body);
+
+// ---------- start ----------
+resize();
+setView('iso', true);
+loop();
+Module().then(m => { m.setup(); wasm = m; rebuild(); })
+  .catch(() => setMsg('Could not load the 3D engine. Refresh the page to try again.', true));
+
+// ===== Dual-view word core: manifold-3d geometry (shared by app + tests) =====
+// wasm = initialised manifold-3d module; THREE = three.js namespace; font = THREE Font
+function buildDualView(wasm, THREE, font, wordA, wordB, o) {
+  const opts = Object.assign({
+    height: 30, width: 24, gap: 2, base: true, baseThickness: 2,
+    stretch: 1.6, curveSegments: 10
+  }, o || {});
+  const { CrossSection, Manifold } = wasm;
+  const trash = [];
+  const keep = (x) => { trash.push(x); return x; };
+  try {
+    const A = [...wordA], B = [...wordB];
+    if (!A.length || !B.length) throw new Error('Type a word in both boxes.');
+    if (A.length !== B.length) throw new Error(`Both words need the same number of letters (now ${A.length} and ${B.length}).`);
+    const H = opts.height, W = opts.width, s = W + opts.gap;
+    const D = W + 4;                    // extrusion longer than the other letter's width
+    const e = Math.max(0.2, H * 0.01);  // side letter a hair taller: no coplanar tops
+
+    // glyph -> CrossSection fitted to x in [-W/2,W/2], y in [y0,y1]
+    const glyph = (ch, y0, y1) => {
+      const shapes = font.generateShapes(ch, 100);
+      const contours = [];
+      for (const sh of shapes) {
+        const { shape, holes } = sh.extractPoints(opts.curveSegments);
+        const outer = shape.map(p => [p.x, p.y]);
+        if (THREE.ShapeUtils.isClockWise(shape)) outer.reverse();
+        contours.push(outer);
+        for (const h of holes) {
+          const hp = h.map(p => [p.x, p.y]);
+          if (!THREE.ShapeUtils.isClockWise(h)) hp.reverse();
+          contours.push(hp);
+        }
+      }
+      if (!contours.length) return null;
+      const cs = keep(new CrossSection(contours));
+      if (cs.isEmpty()) return null;
+      const b = cs.bounds();
+      const bw = b.max[0] - b.min[0], bh = b.max[1] - b.min[1];
+      const sy = (y1 - y0) / bh;
+      // fill the cell width, but never stretch a letter wider than `stretch` x its natural shape
+      const sx = Math.min(W / bw, sy * opts.stretch);
+      return keep(keep(keep(cs.translate([-(b.min[0] + b.max[0]) / 2, -b.min[1]]))
+        .scale([sx, sy])).translate([0, y0]));
+    };
+
+    const SIDE = [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1]; // x'=z, z'=-x (reads from +X)
+    const parts = [];
+    for (let i = 0; i < A.length; i++) {
+      if (A[i] === ' ' && B[i] === ' ') continue;
+      if (A[i] === ' ' || B[i] === ' ') throw new Error(`Letter ${i + 1}: a space has to line up with a space in the other word.`);
+      const ca = glyph(A[i], 0, H), cb = glyph(B[i], -e, H + e);
+      if (!ca || !cb) throw new Error(`This font has no shape for "${!ca ? A[i] : B[i]}".`);
+      const ma = keep(ca.extrude(D, 0, 0, [1, 1], true));
+      const mb = keep(keep(cb.extrude(D, 0, 0, [1, 1], true)).transform(SIDE));
+      const piece = keep(ma.intersect(mb));
+      if (piece.isEmpty()) throw new Error(`Letters "${A[i]}" and "${B[i]}" don't overlap.`);
+      parts.push(keep(piece.translate([i * s, 0, -i * s])));
+    }
+    if (!parts.length) throw new Error('Nothing to build.');
+
+    if (opts.base) {
+      const n = A.length, c = Math.min(3, W * 0.15), hs = s / 2 + c, L = (n - 1) * s;
+      // staircase outline of overlapping squares under each cell, in (x, -z)
+      const P = [[-hs, -hs]];
+      for (let i = 0; i < n; i++) {
+        const cx = i * s;
+        P.push([cx + hs, cx - hs]);
+        if (i < n - 1) P.push([cx + hs, (i + 1) * s - hs]);
+      }
+      P.push([L + hs, L + hs]);
+      for (let i = n - 1; i >= 0; i--) {
+        const cx = i * s;
+        P.push([cx - hs, cx + hs]);
+        if (i > 0) P.push([cx - hs, (i - 1) * s + hs]);
+      }
+      const t = opts.baseThickness, ov = Math.min(0.6, H * 0.02);
+      const bcs = keep(new CrossSection([P]));
+      // (x, y, z) -> (x, z - t, -y): extrusion points up, outline lies flat
+      parts.push(keep(keep(bcs.extrude(t + ov)).transform([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, -t, 0, 1])));
+    }
+    const all = keep(Manifold.union(parts));
+    const mesh = all.getMesh();
+    const np = mesh.numProp, vp = mesh.vertProperties, tv = mesh.triVerts;
+    const pos = new Float32Array(tv.length * 3);
+    for (let k = 0; k < tv.length; k++) {
+      const v = tv[k] * np;
+      pos[k * 3] = vp[v]; pos[k * 3 + 1] = vp[v + 1]; pos[k * 3 + 2] = vp[v + 2];
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.computeBoundingBox();
+    const bb = g.boundingBox;
+    g.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
+    g.computeVertexNormals();
+    g.computeBoundingBox();
+    return { geometry: g, triangles: tv.length / 3 };
+  } finally {
+    for (const x of trash) { try { x.delete(); } catch (_) {} }
+  }
+}
+
+</script>
+</body>
+</html>
