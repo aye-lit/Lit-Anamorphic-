@@ -90,7 +90,13 @@
     <label>Gap between letters</label>
     <div class="row"><input id="g" type="range" min="0" max="10" step="0.5" value="2"><span class="val" id="gv"></span></div>
 
-    <label class="check"><input id="base" type="checkbox" checked> Base plate (holds letters together)</label>
+    <label for="base">Base (holds the letters together)</label>
+    <select id="base">
+      <option value="round" selected>Rounded plate</option>
+      <option value="hull">Plate, square corners</option>
+      <option value="rect">Straight bar</option>
+      <option value="none">No base (separate letters)</option>
+    </select>
     <label>Base thickness</label>
     <div class="row"><input id="bt" type="range" min="1" max="6" step="0.5" value="2"><span class="val" id="btv"></span></div>
 
@@ -229,7 +235,7 @@ for (const id of Object.keys(fmt)) {
 }
 for (const id of ['wa', 'wb']) $(id).addEventListener('input', schedule);
 for (const id of ['caps', 'base', 'font']) $(id).addEventListener('change', schedule);
-$('base').addEventListener('change', () => { $('bt').disabled = !$('base').checked; });
+$('base').addEventListener('change', () => { $('bt').disabled = $('base').value === 'none'; });
 
 function setMsg(t, err) { const m = $('msg'); m.textContent = t; m.classList.toggle('err', !!err); }
 let timer = null;
@@ -244,7 +250,7 @@ async function rebuild() {
   try { font = fsel === 'custom' ? customFont : await loadFont(fsel); }
   catch (e) { setMsg('Could not load the font. Check your connection.', true); return; }
   const H = +$('h').value;
-  const opts = { height: H, width: H * +$('w').value / 100, gap: +$('g').value, base: $('base').checked, baseThickness: +$('bt').value };
+  const opts = { height: H, width: H * +$('w').value / 100, gap: +$('g').value, base: $('base').value !== 'none', baseStyle: $('base').value, baseThickness: +$('bt').value };
   $('busy').classList.add('on');
   await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
   try {
@@ -366,22 +372,38 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
     if (!parts.length) throw new Error('Nothing to build.');
 
     if (opts.base) {
-      const n = A.length, c = Math.min(3, W * 0.15), hs = s / 2 + c, L = (n - 1) * s;
-      // staircase outline of overlapping squares under each cell, in (x, -z)
-      const P = [[-hs, -hs]];
-      for (let i = 0; i < n; i++) {
-        const cx = i * s;
-        P.push([cx + hs, cx - hs]);
-        if (i < n - 1) P.push([cx + hs, (i + 1) * s - hs]);
+      const n = A.length, t = opts.baseThickness, ov = Math.min(0.6, H * 0.02);
+      const m = opts.baseMargin != null ? opts.baseMargin : Math.min(3, W * 0.15);
+      const style = opts.baseStyle || 'round';
+      let bcs;
+      if (style === 'stair') {
+        const c = m, hs = s / 2 + c, L = (n - 1) * s;
+        const P = [[-hs, -hs]];
+        for (let i = 0; i < n; i++) {
+          const cx = i * s;
+          P.push([cx + hs, cx - hs]);
+          if (i < n - 1) P.push([cx + hs, (i + 1) * s - hs]);
+        }
+        P.push([L + hs, L + hs]);
+        for (let i = n - 1; i >= 0; i--) {
+          const cx = i * s;
+          P.push([cx - hs, cx + hs]);
+          if (i > 0) P.push([cx - hs, (i - 1) * s + hs]);
+        }
+        bcs = keep(new CrossSection([P]));
+      } else if (style === 'rect') {
+        // one straight bar along the diagonal, wide enough to hold every letter
+        const L = (n - 1) * s * Math.SQRT2, hw = W * Math.SQRT2 / 2 + m, hl = L / 2 + W * Math.SQRT2 / 2 + m;
+        const r0 = keep(CrossSection.square([2 * hl, 2 * hw], true));
+        bcs = keep(keep(r0.rotate(45)).translate([(n - 1) * s / 2, (n - 1) * s / 2]));
+      } else {
+        // footprint of the letters, joined into one convex outline
+        const TOP = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1]; // (x,y,z)->(x,-z,y)
+        const foot = keep(keep(Manifold.union(parts.slice())).transform(TOP)).project();
+        keep(foot);
+        const hull = keep(foot.hull());
+        bcs = keep(hull.offset(m, style === 'round' ? 'Round' : 'Miter', 2, 48));
       }
-      P.push([L + hs, L + hs]);
-      for (let i = n - 1; i >= 0; i--) {
-        const cx = i * s;
-        P.push([cx - hs, cx + hs]);
-        if (i > 0) P.push([cx - hs, (i - 1) * s + hs]);
-      }
-      const t = opts.baseThickness, ov = Math.min(0.6, H * 0.02);
-      const bcs = keep(new CrossSection([P]));
       // (x, y, z) -> (x, z - t, -y): extrusion points up, outline lies flat
       parts.push(keep(keep(bcs.extrude(t + ov)).transform([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, -t, 0, 1])));
     }
