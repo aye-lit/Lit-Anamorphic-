@@ -64,7 +64,7 @@
 <div class="app">
   <aside class="side">
     <h1>Dual-View Word Generator</h1>
-    <p class="sub">One word from the front, another from the side. Type any two words, then download the STL. If one word is shorter, its letters get wider so both words run the same length.</p>
+    <p class="sub">One word from the front, another from the side. Type any two words, then download the STL. All letters are the same size, so a shorter word is simply shorter.</p>
 
     <div class="words">
       <label for="wa">Front word <span class="tag f">front</span></label>
@@ -313,8 +313,8 @@ Module().then(m => { m.setup(); wasm = m; rebuild(); })
 
 // ===== Dual-view word core: manifold-3d geometry (shared by app + tests) =====
 // wasm = initialised manifold-3d module; THREE = three.js namespace; font = THREE Font
-// Words may have different letter counts: both words are spread over the same
-// length, and every front letter is paired with each side letter whose slot overlaps it.
+// Words may have different letter counts: every letter keeps the same size, and each
+// front letter is paired with the side letters at the same relative spot along the word.
 function buildDualView(wasm, THREE, font, wordA, wordB, o) {
   const opts = Object.assign({
     height: 30, width: 24, gap: 2, base: true, baseStyle: 'round', baseThickness: 2,
@@ -328,8 +328,7 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
     if (!A.length || !B.length) throw new Error('Type a word in both boxes.');
     if (A.every(c => c === ' ') || B.every(c => c === ' ')) throw new Error('Type a word in both boxes.');
     const n = A.length, m = B.length, H = opts.height, g = opts.gap;
-    const L = Math.max(n, m) * (opts.width + g);   // both words run the same length
-    const cx = L / n, cz = L / m;                   // slot size for front / side letters
+    const cx = opts.width + g, cz = cx;             // every letter gets the same slot
     const e = Math.max(0.2, H * 0.01);              // side letters a hair taller: no coplanar tops
     const xc = i => (i + 0.5) * cx;                 // front letter i centre (x)
     const zc = j => -(j + 0.5) * cz;                // side letter j centre (z)
@@ -369,8 +368,9 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
     const eps = 1e-6;
     const pairs = [];
     for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) {
-      const lo = Math.max(i * cx, j * cz), hi = Math.min((i + 1) * cx, (j + 1) * cz);
-      if (hi - lo > eps * L) pairs.push([i, j]);
+      // compare positions as fractions of each word's length
+      const lo = Math.max(i / n, j / m), hi = Math.min((i + 1) / n, (j + 1) / m);
+      if (hi - lo > eps) pairs.push([i, j]);
     }
     // every letter needs at least one real letter across from it, or it would vanish
     for (let i = 0; i < n; i++) if (ga[i] && !pairs.some(([a, b]) => a === i && gb[b]))
@@ -397,15 +397,20 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
       const style = opts.baseStyle || 'round';
       let bcs;
       if (style === 'rect') {
-        // one straight bar along the diagonal that covers every letter slot (outline in (x, -z))
-        let dMax = 0, aMin = Infinity, aMax = -Infinity;
+        // one straight bar from the first letter to the last that covers every letter slot (outline in (x, -z))
+        const x0 = xc(0), y0 = -zc(0), x1 = xc(n - 1), y1 = -zc(m - 1);
+        let ang = Math.atan2(y1 - y0, x1 - x0);
+        if (Math.hypot(x1 - x0, y1 - y0) < 1e-6) ang = Math.PI / 4;
+        const ux = Math.cos(ang), uy = Math.sin(ang);
+        let pMin = Infinity, pMax = -Infinity, qMin = Infinity, qMax = -Infinity;
         for (const [i, j] of cells) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-          const X = xc(i) + sx * (cx - g) / 2, Y = -zc(j) + sz * (cz - g) / 2;
-          dMax = Math.max(dMax, Math.abs(X - Y) / Math.SQRT2);
-          const a = (X + Y) / Math.SQRT2; aMin = Math.min(aMin, a); aMax = Math.max(aMax, a);
+          const X = xc(i) + sx * (cx - g) / 2 - x0, Y = -zc(j) + sz * (cz - g) / 2 - y0;
+          const p = X * ux + Y * uy, q = -X * uy + Y * ux;
+          pMin = Math.min(pMin, p); pMax = Math.max(pMax, p); qMin = Math.min(qMin, q); qMax = Math.max(qMax, q);
         }
-        const hw = dMax + mg, len = aMax - aMin + 2 * mg, mid = (aMin + aMax) / 2 / Math.SQRT2;
-        bcs = keep(keep(keep(CrossSection.square([len, 2 * hw], true)).rotate(45)).translate([mid, mid]));
+        const pc = (pMin + pMax) / 2, qc = (qMin + qMax) / 2;
+        bcs = keep(keep(keep(CrossSection.square([pMax - pMin + 2 * mg, qMax - qMin + 2 * mg], true))
+          .rotate(ang * 180 / Math.PI)).translate([x0 + pc * ux - qc * uy, y0 + pc * uy + qc * ux]));
       } else {
         // footprint of the letters, joined into one convex outline
         const TOP = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1]; // (x,y,z)->(x,-z,y)
