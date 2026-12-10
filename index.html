@@ -92,7 +92,7 @@
 
     <label for="base">Base (holds the letters together)</label>
     <select id="base">
-      <option value="round" selected>Rounded plate</option>
+      <option value="round" selected>Slot (rounded ends)</option>
       <option value="hull">Plate, square corners</option>
       <option value="rect">Straight bar</option>
       <option value="none">No base (separate letters)</option>
@@ -396,26 +396,43 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
       const mg = opts.baseMargin != null ? opts.baseMargin : Math.min(3, Math.min(cx, cz) * 0.15);
       const style = opts.baseStyle || 'round';
       let bcs;
-      if (style === 'rect') {
-        // one straight bar from the first letter to the last that covers every letter slot (outline in (x, -z))
+      if (style === 'rect' || style === 'round') {
+        // straight bar ('rect') or slot shape ('round') from the first letter to the last, covering every letter slot
+        // (outline in (x, -z))
         const x0 = xc(0), y0 = -zc(0), x1 = xc(n - 1), y1 = -zc(m - 1);
         let ang = Math.atan2(y1 - y0, x1 - x0);
         if (Math.hypot(x1 - x0, y1 - y0) < 1e-6) ang = Math.PI / 4;
         const ux = Math.cos(ang), uy = Math.sin(ang);
-        let pMin = Infinity, pMax = -Infinity, qMin = Infinity, qMax = -Infinity;
+        const corners = [];
         for (const [i, j] of cells) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
           const X = xc(i) + sx * (cx - g) / 2 - x0, Y = -zc(j) + sz * (cz - g) / 2 - y0;
-          const p = X * ux + Y * uy, q = -X * uy + Y * ux;
-          pMin = Math.min(pMin, p); pMax = Math.max(pMax, p); qMin = Math.min(qMin, q); qMax = Math.max(qMax, q);
+          corners.push([X * ux + Y * uy, -X * uy + Y * ux]);
         }
-        const pc = (pMin + pMax) / 2, qc = (qMin + qMax) / 2;
-        bcs = keep(keep(keep(CrossSection.square([pMax - pMin + 2 * mg, qMax - qMin + 2 * mg], true))
-          .rotate(ang * 180 / Math.PI)).translate([x0 + pc * ux - qc * uy, y0 + pc * uy + qc * ux]));
+        const pMin = Math.min(...corners.map(c => c[0])), pMax = Math.max(...corners.map(c => c[0]));
+        const qMin = Math.min(...corners.map(c => c[1])), qMax = Math.max(...corners.map(c => c[1]));
+        const qc = (qMin + qMax) / 2;
+        const toXY = (p, q) => [x0 + p * ux - q * uy, y0 + p * uy + q * ux];
+        if (style === 'rect') {
+          const pc = (pMin + pMax) / 2;
+          bcs = keep(keep(keep(CrossSection.square([pMax - pMin + 2 * mg, qMax - qMin + 2 * mg], true))
+            .rotate(ang * 180 / Math.PI)).translate(toXY(pc, qc)));
+        } else {
+          // slot: two half-circles joined by straight sides; end centres placed so every corner fits inside
+          const r = (qMax - qMin) / 2 + mg;
+          let c1 = Infinity, c2 = -Infinity;
+          for (const [p, q] of corners) {
+            const k = Math.sqrt(Math.max(0, (r - mg) * (r - mg) - (q - qc) * (q - qc)));
+            c1 = Math.min(c1, p + k); c2 = Math.max(c2, p - k);
+          }
+          if (c1 > c2) c1 = c2 = (c1 + c2) / 2;
+          const circ = (p) => keep(keep(CrossSection.circle(r, 96)).translate(toXY(p, qc)));
+          bcs = keep(CrossSection.hull([circ(c1), circ(c2)]));
+        }
       } else {
         // footprint of the letters, joined into one convex outline
         const TOP = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1]; // (x,y,z)->(x,-z,y)
         const foot = keep(keep(keep(Manifold.union(parts.slice())).transform(TOP)).project());
-        bcs = keep(keep(foot.hull()).offset(mg, style === 'round' ? 'Round' : 'Miter', 2, 48));
+        bcs = keep(keep(foot.hull()).offset(mg, 'Miter', 2, 48));
       }
       // (x, y, z) -> (x, z - t, -y): extrusion points up, outline lies flat
       parts.push(keep(keep(bcs.extrude(t + ov)).transform([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, -t, 0, 1])));
