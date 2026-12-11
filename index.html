@@ -35,10 +35,10 @@
   .usenote{margin-top:8px;font-size:13px;color:var(--muted)}
   .lic{margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#171a22}
   .lic p{margin:0 0 4px;font-size:13px;color:var(--muted)}
-  .licbtn{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px;padding:10px 12px;margin-top:8px;border-radius:10px;border:1px solid #3a3f52;background:#1d2029;color:var(--text);text-decoration:none;font-size:14px}
+  .licbtn{width:100%;font:inherit;cursor:pointer;text-align:left;display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px;padding:10px 12px;margin-top:8px;border-radius:10px;border:1px solid #3a3f52;background:#1d2029;color:var(--text);text-decoration:none;font-size:14px}
   .licbtn span{color:var(--accent2);font-weight:700;white-space:nowrap}
   .licbtn:hover{border-color:var(--accent)}
-  .licbtn.off{opacity:.45;pointer-events:none}
+  .licbtn.on{border-color:var(--accent);background:#2a1d14;box-shadow:inset 0 0 0 1px var(--accent)}
   .licnote{margin-top:8px;font-size:12px;color:var(--muted)}
   .licnote a{color:var(--accent)}
   .msg{min-height:20px;margin-top:10px;font-size:13px;color:var(--muted)}
@@ -147,12 +147,13 @@
       <button data-use="commercial"><b>Commercial</b><span>Selling prints</span></button>
     </div>
     <div class="lic" id="lic" hidden>
-      <p>To sell prints, pick a commercial license, then download your STL.</p>
-      <a class="licbtn" id="licOne" href="https://www.ayelit.com/products/commercial-license-anamorphic-design" target="_top" rel="noopener"><b>This design</b><span>$5 one time</span></a>
-      <a class="licbtn" id="licAll" href="https://www.ayelit.com/products/commercial-license-single-file?variant=45731709780046" target="_top" rel="noopener"><b>Unlimited designs</b><span>$10 per month</span></a>
+      <p>Pick a commercial license. After checkout you'll get an email with a link to download your STL.</p>
+      <button class="licbtn on" data-lic="one"><b>This design</b><span>$5 one time</span></button>
+      <button class="licbtn" data-lic="all"><b>Unlimited designs</b><span>$10 per month</span></button>
       <div class="licnote">"This design" covers the exact words and settings above. <a href="https://www.ayelit.com/pages/stl-file-licenses" target="_top">License details</a></div>
     </div>
     <div class="usenote" id="usenote">Free for personal use and gifts. Not for selling prints.</div>
+    <form id="cartForm" action="https://www.ayelit.com/cart/add" method="post" target="_top" hidden></form>
     <button class="btn" id="dl" disabled>Download STL</button>
     <div class="msg" id="msg">Loading…</div>
     <div class="foot">Made by <a href="https://www.ayelit.com" target="_top">Aye! Lit Innovations</a>.</div>
@@ -423,11 +424,11 @@ async function rebuild() {
     current = { geometry: r.geometry, a, b };
     const bb = r.geometry.boundingBox, size = bb.getSize(new THREE.Vector3());
     box.copy(bb);
-    setLicense(a, b, opts, fsel);
+    current.spec = { a, b, f: fsel, h: opts.height, base: $('base').value, bt: opts.baseThickness };
     obb = orientedBox(r.geometry);
     lastSize = size.clone(); showSize();
     setMsg('');
-    $('dl').disabled = false;
+    updateMainButton();
     // print bed grid + camera fit
     if (grid) { scene.remove(grid); grid.geometry.dispose(); }
     const span = Math.ceil(Math.max(size.x, size.z) * 1.6 / 10) * 10;
@@ -440,13 +441,13 @@ async function rebuild() {
     else controls.target.copy(target);
   } catch (e) {
     setMsg(e.message || String(e), true);
-    $('licOne').classList.add('off');
-    $('dl').disabled = true;
+    updateMainButton();
   } finally { $('busy').classList.remove('on'); }
 }
 
 $('dl').onclick = () => {
   if (!current) return;
+  if (use === 'commercial') { addToCart(); return; }
   // STL is Z-up for slicers: rotate Y-up -> Z-up
   const g = current.geometry.clone();
   g.rotateX(Math.PI / 2);
@@ -470,29 +471,77 @@ function postHeight() {
 }
 new ResizeObserver(postHeight).observe(document.body);
 
-// ---------- commercial license: checkout link that carries this design's details ----------
-const LIC_VARIANT = '45731716071502';
-function b64url(str) {
-  return btoa(unescape(encodeURIComponent(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-function setLicense(a, b, opts, fsel) {
-  const fontName = fsel === 'custom' ? 'Custom upload' : $('font').selectedOptions[0].textContent;
-  const props = {
-    'Front word': a, 'Side word': b, 'Font': fontName,
-    'Letter height': opts.height + ' mm',
-    'Base': $('base').selectedOptions[0].textContent + (opts.base ? ', ' + opts.baseThickness + ' mm thick' : '')
-  };
-  $('licOne').href = 'https://www.ayelit.com/cart/' + LIC_VARIANT + ':1?properties=' + b64url(JSON.stringify(props));
-  $('licOne').classList.remove('off');
-}
-
 // ---------- personal / commercial choice ----------
+// Personal: free download. Commercial: the main button adds a license to the cart instead,
+// and the order email links back here with the design pre-loaded.
+const STORE = 'https://www.ayelit.com';
+const ONE_VARIANT = '45731716071502';                     // $5 one-time license for this design
+const ALL_VARIANT = '45731709780046', ALL_PLAN = '3525673038'; // $10/month unlimited (subscription)
+let use = 'personal', lic = 'one';
+function b64url(str) { return btoa(unescape(encodeURIComponent(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function unb64url(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return decodeURIComponent(escape(atob(s))); }
+function updateMainButton() {
+  const btn = $('dl');
+  if (use === 'personal') { btn.textContent = 'Download STL'; btn.disabled = !current || !!$('msg').classList.contains('err'); return; }
+  const custom = $('font').value === 'custom';
+  btn.textContent = lic === 'one' ? 'Add to cart · $5' : 'Add to cart · $10 per month';
+  btn.disabled = !current || $('msg').classList.contains('err') || (lic === 'one' && custom);
+  if (lic === 'one' && custom) setMsg('A commercial license for one design needs one of the built-in fonts.', true);
+}
 function setUse(u) {
+  use = u;
   document.querySelectorAll('.uses button').forEach(b => b.classList.toggle('on', b.dataset.use === u));
   $('lic').hidden = u !== 'commercial';
   $('usenote').hidden = u === 'commercial';
+  if ($('msg').textContent.startsWith('A commercial license')) setMsg('');
+  updateMainButton();
 }
 document.querySelectorAll('.uses button').forEach(b => b.onclick = () => setUse(b.dataset.use));
+document.querySelectorAll('.licbtn').forEach(b => b.onclick = () => {
+  lic = b.dataset.lic;
+  document.querySelectorAll('.licbtn').forEach(x => x.classList.toggle('on', x === b));
+  if ($('msg').textContent.startsWith('A commercial license')) setMsg('');
+  updateMainButton();
+});
+function addToCart() {
+  const f = $('cartForm');
+  f.innerHTML = '';
+  const add = (name, value) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = name; i.value = value; f.appendChild(i); };
+  add('quantity', '1');
+  if (lic === 'all') {
+    add('id', ALL_VARIANT); add('selling_plan', ALL_PLAN);
+  } else {
+    const s = current.spec;
+    add('id', ONE_VARIANT);
+    add('properties[Front word]', s.a);
+    add('properties[Side word]', s.b);
+    add('properties[Font]', $('font').selectedOptions[0].textContent);
+    add('properties[Letter height]', s.h + ' mm');
+    add('properties[Base]', $('base').selectedOptions[0].textContent + (s.base !== 'none' ? ', ' + s.bt + ' mm thick' : ''));
+    // hidden from the cart; the order confirmation email turns it into a download button
+    add('properties[_STL download]', STORE + '/pages/anamorphic-text-generator?d=' + b64url(JSON.stringify(s)));
+  }
+  f.submit();
+}
+// a link from the order email (?d=...) loads that exact design
+function loadFromLink() {
+  let q = '';
+  try { q = new URLSearchParams(location.search).get('d') || ''; } catch (e) {}
+  if (!q) return false;
+  try {
+    const s = JSON.parse(unb64url(q));
+    if (s.a) $('wa').value = s.a;
+    if (s.b) $('wb').value = s.b;
+    if (s.f && $('font').querySelector(`option[value="${s.f}"]`) && s.f !== 'custom') $('font').value = s.f;
+    if (s.h) $('h').value = s.h;
+    if (s.base) $('base').value = s.base;
+    if (s.bt) $('bt').value = s.bt;
+    $('bt').disabled = $('base').value === 'none';
+    return true;
+  } catch (e) { return false; }
+}
+const fromLink = loadFromLink();
+if (fromLink) updSliders();
 setUse('personal');
 
 // ---------- start ----------
