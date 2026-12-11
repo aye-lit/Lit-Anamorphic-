@@ -48,6 +48,9 @@
   .views button[data-v=front]{color:#ffb07a}.views button[data-v=side]{color:#9ccfff}
   .views button.on,.views button[data-v].on{background:var(--accent);color:#1a1206}
   .views button[data-v=side].on{background:#4aa3ff;color:#06121f}
+  .dimlayer{position:absolute;inset:0;pointer-events:none}
+  .dimlabel{font:700 13px/1 system-ui,sans-serif;padding:5px 8px;border-radius:99px;background:#0d0f14e6;border:1px solid #3a3f52;color:#eef0f5;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .dimlabel.h{color:#c8f08a}.dimlabel.w{color:#ffb07a}.dimlabel.d{color:#9ccfff}
   .hint{position:absolute;bottom:10px;left:0;right:0;text-align:center;color:var(--muted);font-size:12px;pointer-events:none}
   .busy{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:var(--muted);font-size:14px;background:#14161c99}
   .busy.on{display:flex}
@@ -90,6 +93,7 @@
       <button data-v="side" title="Show the side word">Side</button>
       <button data-v="free" class="on" title="Drag to rotate the model">Rotate</button>
     </div>
+    <label class="check"><input id="dims" type="checkbox" checked> Show dimensions on the model</label>
 
     <label for="font">Font</label>
     <select id="font">
@@ -139,6 +143,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FontLoader } from 'three/addons/loaders/FontLoader.js';
 import { TTFLoader } from 'three/addons/loaders/TTFLoader.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import Module from 'manifold-3d';
 
 const $ = (id) => document.getElementById(id);
@@ -162,10 +167,14 @@ const material = new THREE.MeshStandardMaterial({ color: 0xff8a3d, roughness: 0.
 const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
 scene.add(mesh);
 let grid = null;
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.domElement.className = 'dimlayer';
+canvas.parentElement.appendChild(labelRenderer.domElement);
 
 function resize() {
   const r = canvas.parentElement.getBoundingClientRect();
   renderer.setSize(r.width, r.height, false);
+  labelRenderer.setSize(r.width, r.height);
   camera.aspect = r.width / Math.max(1, r.height);
   camera.updateProjectionMatrix();
   if (typeof view !== 'undefined' && view !== 'free') fitOrtho();
@@ -189,7 +198,10 @@ function camPos(az, el) {
 function fitOrtho() {
   const r = canvas.parentElement.getBoundingClientRect(), asp = r.width / Math.max(1, r.height);
   const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
-  const w = (view === 'side' ? size.z : size.x) * 1.12, h = size.y * 1.35;
+  const off = dimOff(size), withDims = $('dims').checked;
+  const base = view === 'side' ? size.z : size.x;
+  const w = base * 1.12 + (withDims ? off * 2 + base * 0.32 : 0), h = size.y * 1.35 + (withDims ? off * 4 : 0);
+  if (withDims) { c.y -= off * 0.9; if (view === 'side') c.z -= base * 0.12; else c.x += base * 0.12; }
   const halfH = Math.max(h, w / asp) / 2, halfW = halfH * asp;
   ortho.left = -halfW; ortho.right = halfW; ortho.top = halfH; ortho.bottom = -halfH;
   ortho.zoom = 1;
@@ -207,12 +219,58 @@ function setView(v, instant) {
   controls.enabled = !flat;
   orthoControls.enabled = flat;
   $('hint').textContent = flat ? 'Pinch or scroll to zoom' : 'Drag to rotate · pinch or scroll to zoom';
+  drawDims();
   if (flat) { anim = null; fitOrtho(); return; }
   const to = camPos(45, 24);
   if (instant) { camera.position.copy(to); controls.target.copy(target); return; }
   anim = { from: camera.position.clone(), to, fromT: controls.target.clone(), t: 0 };
 }
 document.querySelectorAll('.views button').forEach(b => b.onclick = () => setView(b.dataset.v));
+
+// ---------- dimension lines in the model view ----------
+const dimGroup = new THREE.Group();
+scene.add(dimGroup);
+const dimMat = new THREE.LineBasicMaterial({ color: 0xc9cfdd, depthTest: false, transparent: true });
+function dimOff(size) { return Math.max(size.x, size.y, size.z) * 0.06 + 3; }
+function dimText(mm) { return unit === 'in' ? (mm / 25.4).toFixed(2) + ' in' : mm.toFixed(1) + ' mm'; }
+// one dimension: line from a to b, end ticks along `tick`, label pushed out along `out`
+function addDim(a, b, tick, out, mm, cls, anchor) {
+  const pts = [a, b, a.clone().add(tick), a.clone().sub(tick), b.clone().add(tick), b.clone().sub(tick)];
+  const g = new THREE.BufferGeometry().setFromPoints(pts);
+  const line = new THREE.LineSegments(g, dimMat);
+  line.renderOrder = 10;
+  dimGroup.add(line);
+  const el = document.createElement('div');
+  el.className = 'dimlabel ' + cls;
+  el.textContent = dimText(mm);
+  const lab = new CSS2DObject(el);
+  if (anchor) lab.center.set(anchor[0], anchor[1]); // which point of the label sits on the spot
+  lab.position.copy(a).add(b).multiplyScalar(0.5).add(out);
+  dimGroup.add(lab);
+}
+function drawDims() {
+  while (dimGroup.children.length) {
+    const ch = dimGroup.children[0];
+    dimGroup.remove(ch);
+    if (ch.geometry) ch.geometry.dispose();
+  }
+  if (!lastSize || !$('dims').checked) return;
+  const b = box, size = b.getSize(new THREE.Vector3()), off = dimOff(size), t = off * 0.35;
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  if (view === 'front') {
+    addDim(V(b.min.x, -off, 0), V(b.max.x, -off, 0), V(0, t, 0), V(0, -off * 0.7, 0), size.x, 'w');
+    addDim(V(b.max.x + off, 0, 0), V(b.max.x + off, b.max.y, 0), V(t, 0, 0), V(off * 0.6, 0, 0), size.y, 'h', [0, 0.5]);
+  } else if (view === 'side') {
+    addDim(V(0, -off, b.min.z), V(0, -off, b.max.z), V(0, t, 0), V(0, -off * 0.7, 0), size.z, 'd');
+    addDim(V(0, 0, b.min.z - off), V(0, b.max.y, b.min.z - off), V(0, 0, t), V(0, 0, -off * 0.6), size.y, 'h', [0, 0.5]);
+  } else {
+    addDim(V(b.min.x, 0, b.max.z + off), V(b.max.x, 0, b.max.z + off), V(0, 0, t), V(0, 0, off * 1.2), size.x, 'w');
+    addDim(V(b.max.x + off, 0, b.min.z), V(b.max.x + off, 0, b.max.z), V(t, 0, 0), V(off * 1.2, 0, 0), size.z, 'd');
+    // height: upright line beside the far end of the model
+    addDim(V(b.max.x + off, 0, b.min.z + off), V(b.max.x + off, b.max.y, b.min.z + off), V(t, 0, 0), V(-off * 0.5, 0, 0), size.y, 'h', [1, 0.5]); // label on the inside so it never runs off screen
+  }
+}
+$('dims').addEventListener('change', () => { drawDims(); if (view !== 'free') fitOrtho(); });
 controls.addEventListener('start', () => { anim = null; });
 
 const clock = new THREE.Clock();
@@ -231,6 +289,7 @@ function loop() {
   }
   if (active === camera) controls.update(); else orthoControls.update();
   renderer.render(scene, active);
+  labelRenderer.render(scene, active);
   requestAnimationFrame(loop);
 }
 
@@ -264,6 +323,7 @@ function showSize() {
   if (!lastSize) return;
   const f = (v) => unit === 'in' ? (v / 25.4).toFixed(2) + '″' : v.toFixed(1);
   $('sx').textContent = f(lastSize.x); $('sz').textContent = f(lastSize.z); $('sy').textContent = f(lastSize.y);
+  drawDims();
 }
 const sliders = ['h', 'bt'];
 const updSliders = () => sliders.forEach(id => { $(id + 'v').textContent = len($(id).value); });
@@ -304,6 +364,7 @@ async function rebuild() {
     mesh.geometry = r.geometry;
     current = { geometry: r.geometry, a, b };
     const bb = r.geometry.boundingBox, size = bb.getSize(new THREE.Vector3());
+    box.copy(bb);
     lastSize = size.clone(); showSize();
     setMsg(`Front reads “${a}”, side reads “${b}”.`);
     $('dl').disabled = false;
@@ -313,8 +374,7 @@ async function rebuild() {
     grid = new THREE.GridHelper(span, span / 10, 0x3a3f52, 0x262a36); scene.add(grid);
     target.set(0, size.y / 2, 0);
     const radius = bb.getBoundingSphere(new THREE.Sphere()).radius;
-    fitDist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * (camera.aspect < 1 ? 1.15 / camera.aspect : 1.05);
-    box.copy(bb);
+    fitDist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * (camera.aspect < 1 ? 1.15 / camera.aspect : 1.05) * 1.2; // room for the dimension labels
     if (first) setView('free', true);
     else if (view !== 'free') fitOrtho();
     else controls.target.copy(target);
