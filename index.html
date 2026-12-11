@@ -197,11 +197,6 @@ function setView(v, instant) {
 }
 document.querySelectorAll('.views button').forEach(b => b.onclick = () => setView(b.dataset.v));
 controls.addEventListener('start', () => { anim = null; });
-function labelViews(a, b) {
-  const cut = s => s.length > 12 ? s.slice(0, 11) + '…' : s;
-  document.querySelector('.views [data-v=front]').textContent = cut(a) || 'Front';
-  document.querySelector('.views [data-v=side]').textContent = cut(b) || 'Side';
-}
 
 const clock = new THREE.Clock();
 function loop() {
@@ -288,7 +283,6 @@ async function rebuild() {
     const radius = bb.getBoundingSphere(new THREE.Sphere()).radius;
     fitDist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * (camera.aspect < 1 ? 1.15 / camera.aspect : 1.05);
     box.copy(bb);
-    labelViews(a, b);
     if (first) setView('free', true);
     else if (view !== 'free') fitOrtho();
     else controls.target.copy(target);
