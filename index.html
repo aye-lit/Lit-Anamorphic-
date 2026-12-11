@@ -36,7 +36,8 @@
   .units{display:flex;gap:4px;background:#1d2029;border-radius:8px;padding:3px}
   .units button{border:0;background:transparent;color:var(--text);font-weight:700;font-size:14px;padding:6px 12px;min-height:34px;border-radius:6px;cursor:pointer}
   .units button.on{background:var(--accent);color:#1a1206}
-  .dims{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px;text-align:center}
+  .dims{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;text-align:center}
+  .sizebox label:first-of-type{margin-top:12px}
   .dims b{display:block;font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap}
   .dims small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
   .upload{font-size:12px;color:var(--muted);margin-top:6px}
@@ -93,7 +94,6 @@
       <button data-v="side" title="Show the side word">Side</button>
       <button data-v="free" class="on" title="Drag to rotate the model">Rotate</button>
     </div>
-    <label class="check"><input id="dims" type="checkbox" checked> Show dimensions on the model</label>
 
     <label for="font">Font</label>
     <select id="font">
@@ -104,9 +104,6 @@
     </select>
     <div class="upload">Or use your own bold font: <input id="ttf" type="file" accept=".ttf,.otf"></div>
 
-    <label>Letter height</label>
-    <div class="row"><input id="h" type="range" min="10" max="100" step="1" value="30"><span class="val" id="hv"></span></div>
-
     <label for="base">Base (holds the letters together)</label>
     <select id="base">
       <option value="round" selected>Slot (rounded ends)</option>
@@ -114,18 +111,22 @@
       <option value="rect">Straight bar</option>
       <option value="none">No base (separate letters)</option>
     </select>
-    <label>Base thickness</label>
-    <div class="row"><input id="bt" type="range" min="1" max="6" step="0.5" value="2"><span class="val" id="btv"></span></div>
 
     <div class="sizebox">
-      <div class="sizehead"><span>Print size</span>
+      <div class="sizehead"><span>Dimensions</span>
         <div class="units" role="group" aria-label="Units"><button data-u="mm" class="on">mm</button><button data-u="in">in</button></div>
       </div>
+      <label for="h">Letter height</label>
+      <div class="row"><input id="h" type="range" min="10" max="100" step="1" value="30"><span class="val" id="hv"></span></div>
+      <label for="bt">Base thickness</label>
+      <div class="row"><input id="bt" type="range" min="1" max="6" step="0.5" value="2"><span class="val" id="btv"></span></div>
+      <label id="plabel">Print size</label>
       <div class="dims">
         <div><b id="sx">–</b><small>Width</small></div>
         <div><b id="sz">–</b><small>Depth</small></div>
         <div><b id="sy">–</b><small>Height</small></div>
       </div>
+      <label class="check"><input id="dims" type="checkbox" checked> Show dimensions on the model</label>
     </div>
     <button class="btn" id="dl" disabled>Download STL</button>
     <div class="msg" id="msg">Loading…</div>
@@ -364,7 +365,7 @@ function setUnit(u) {
   unit = u;
   try { localStorage.setItem('dv-unit', u); } catch (e) {}
   document.querySelectorAll('.units button').forEach(b => b.classList.toggle('on', b.dataset.u === u));
-  document.querySelector('.sizehead span').textContent = 'Print size (' + (u === 'in' ? 'inches' : 'mm') + ')';
+  $('plabel').textContent = 'Print size (' + (u === 'in' ? 'inches' : 'mm') + ')';
   updSliders(); showSize();
 }
 document.querySelectorAll('.units button').forEach(b => b.onclick = () => setUnit(b.dataset.u));
