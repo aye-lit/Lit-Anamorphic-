@@ -36,7 +36,10 @@
   .view{position:relative;min-height:340px}
   #c{display:block;width:100%;height:100%;touch-action:none}
   .views{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;gap:6px;background:#0009;padding:5px;border-radius:12px;backdrop-filter:blur(6px)}
-  .views button{border:0;background:transparent;color:var(--text);padding:7px 12px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer}
+  .views button{border:0;background:transparent;color:var(--text);padding:10px 16px;min-height:40px;border-radius:8px;font-size:14px;font-weight:700;letter-spacing:.5px;cursor:pointer;white-space:nowrap}
+  .views button[data-v=front]{color:#ffb07a}.views button[data-v=side]{color:#9ccfff}
+  .views button.on,.views button[data-v].on{background:var(--accent);color:#1a1206}
+  .views button[data-v=side].on{background:#4aa3ff;color:#06121f}
   .views button.on{background:var(--accent);color:#1a1206}
   .hint{position:absolute;bottom:10px;left:0;right:0;text-align:center;color:var(--muted);font-size:12px;pointer-events:none}
   .busy{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:var(--muted);font-size:14px;background:#14161c99}
@@ -108,13 +111,12 @@
   <main class="view">
     <canvas id="c"></canvas>
     <div class="views">
-      <button data-v="front" class="on">Front</button>
-      <button data-v="side">Side</button>
-      <button data-v="iso">3/4</button>
-      <button data-v="spin">Spin</button>
+      <button data-v="front" title="Show the front word">Front</button>
+      <button data-v="side" title="Show the side word">Side</button>
+      <button data-v="free" class="on" title="Drag to rotate the model">Rotate</button>
     </div>
     <div class="busy" id="busy">Building…</div>
-    <div class="hint">Drag to rotate · pinch or scroll to zoom</div>
+    <div class="hint" id="hint">Drag to rotate · pinch or scroll to zoom</div>
   </main>
 </div>
 <script type="module">
@@ -152,46 +154,64 @@ function resize() {
   renderer.setSize(r.width, r.height, false);
   camera.aspect = r.width / Math.max(1, r.height);
   camera.updateProjectionMatrix();
+  if (typeof view !== 'undefined' && view !== 'free') fitOrtho();
 }
 new ResizeObserver(resize).observe(canvas.parentElement);
 
 // ---------- camera views ----------
-let view = 'iso', spinT = 0, anim = null, fitDist = 300, target = new THREE.Vector3();
+// 'front' / 'side': straight-on, flat (orthographic) view of one word, rotation locked
+// 'free': perspective view the visitor can rotate
+const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 5000);
+const orthoControls = new OrbitControls(ortho, canvas);
+orthoControls.enableRotate = false;
+orthoControls.enablePan = false;
+orthoControls.enabled = false;
+let view = 'free', anim = null, fitDist = 300, target = new THREE.Vector3(), box = new THREE.Box3();
+let active = camera;
 function camPos(az, el) {
   const a = THREE.MathUtils.degToRad(az), e = THREE.MathUtils.degToRad(el);
   return new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)).multiplyScalar(fitDist).add(target);
 }
-const VIEWS = { front: [0, 0], side: [90, 0], iso: [45, 24] };
+function fitOrtho() {
+  const r = canvas.parentElement.getBoundingClientRect(), asp = r.width / Math.max(1, r.height);
+  const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const w = (view === 'side' ? size.z : size.x) * 1.12, h = size.y * 1.35;
+  const halfH = Math.max(h, w / asp) / 2, halfW = halfH * asp;
+  ortho.left = -halfW; ortho.right = halfW; ortho.top = halfH; ortho.bottom = -halfH;
+  ortho.zoom = 1;
+  const d = size.length() * 2 + 100;
+  ortho.position.copy(c).add(view === 'side' ? new THREE.Vector3(d, 0, 0) : new THREE.Vector3(0, 0, d));
+  ortho.lookAt(c);
+  orthoControls.target.copy(c);
+  ortho.updateProjectionMatrix();
+}
 function setView(v, instant) {
   view = v;
   document.querySelectorAll('.views button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-  if (v === 'spin') { spinT = 0; anim = null; return; }
-  const [az, el] = VIEWS[v];
-  const to = camPos(az, el);
+  const flat = v !== 'free';
+  active = flat ? ortho : camera;
+  controls.enabled = !flat;
+  orthoControls.enabled = flat;
+  $('hint').textContent = flat ? 'Pinch or scroll to zoom' : 'Drag to rotate · pinch or scroll to zoom';
+  if (flat) { anim = null; fitOrtho(); return; }
+  const to = camPos(45, 24);
   if (instant) { camera.position.copy(to); controls.target.copy(target); return; }
   anim = { from: camera.position.clone(), to, fromT: controls.target.clone(), t: 0 };
 }
 document.querySelectorAll('.views button').forEach(b => b.onclick = () => setView(b.dataset.v));
-controls.addEventListener('start', () => {
-  anim = null;
-  if (view !== 'free') { view = 'free'; document.querySelectorAll('.views button').forEach(b => b.classList.remove('on')); }
-});
+controls.addEventListener('start', () => { anim = null; });
+function labelViews(a, b) {
+  const cut = s => s.length > 12 ? s.slice(0, 11) + '…' : s;
+  document.querySelector('.views [data-v=front]').textContent = cut(a) || 'Front';
+  document.querySelector('.views [data-v=side]').textContent = cut(b) || 'Side';
+}
 
 const clock = new THREE.Clock();
 function loop() {
   const dt = Math.min(clock.getDelta(), 0.05);
-  if (view === 'spin') {
-    spinT += dt;
-    // sweep front -> side and back, pausing at each end so the words snap in
-    const p = (spinT % 8) / 8;
-    const k = p < 0.15 ? 0 : p < 0.5 ? (p - 0.15) / 0.35 : p < 0.65 ? 1 : 1 - (p - 0.65) / 0.35;
-    const s = k * k * (3 - 2 * k);
-    camera.position.copy(camPos(90 * s, 0));
-    controls.target.copy(target);
-  } else if (anim) {
+  if (anim) {
     anim.t = Math.min(1, anim.t + dt * 2.2);
     const s = anim.t * anim.t * (3 - 2 * anim.t);
-    // move along an arc around the target
     const a = anim.from.clone().sub(target), b = anim.to.clone().sub(target);
     const sa = new THREE.Spherical().setFromVector3(a), sb = new THREE.Spherical().setFromVector3(b);
     let dth = sb.theta - sa.theta; if (dth > Math.PI) dth -= 2 * Math.PI; if (dth < -Math.PI) dth += 2 * Math.PI;
@@ -200,8 +220,8 @@ function loop() {
     controls.target.lerpVectors(anim.fromT, target, s);
     if (anim.t >= 1) anim = null;
   }
-  controls.update();
-  renderer.render(scene, camera);
+  if (active === camera) controls.update(); else orthoControls.update();
+  renderer.render(scene, active);
   requestAnimationFrame(loop);
 }
 
@@ -270,8 +290,10 @@ async function rebuild() {
     target.set(0, size.y / 2, 0);
     const radius = bb.getBoundingSphere(new THREE.Sphere()).radius;
     fitDist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * (camera.aspect < 1 ? 1.15 / camera.aspect : 1.05);
-    if (first) setView('iso', true);
-    else if (view !== 'free' && view !== 'spin') setView(view);
+    box.copy(bb);
+    labelViews(a, b);
+    if (first) setView('free', true);
+    else if (view !== 'free') fitOrtho();
     else controls.target.copy(target);
   } catch (e) {
     setMsg(e.message || String(e), true);
@@ -306,7 +328,7 @@ new ResizeObserver(postHeight).observe(document.body);
 
 // ---------- start ----------
 resize();
-setView('iso', true);
+setView('free', true);
 loop();
 Module().then(m => { m.setup(); wasm = m; rebuild(); })
   .catch(() => setMsg('Could not load the 3D engine. Refresh the page to try again.', true));
