@@ -400,7 +400,7 @@ async function rebuild() {
     box.copy(bb);
     obb = orientedBox(r.geometry);
     lastSize = size.clone(); showSize();
-    setMsg(`Front reads “${a}”, side reads “${b}”.`);
+    setMsg('');
     $('dl').disabled = false;
     // print bed grid + camera fit
     if (grid) { scene.remove(grid); grid.geometry.dispose(); }
