@@ -28,6 +28,15 @@
   .check input{accent-color:var(--accent);width:18px;height:18px}
   .btn{display:block;width:100%;padding:13px;border:0;border-radius:12px;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#1a1206;font-weight:800;font-size:16px;cursor:pointer;margin-top:18px}
   .btn:disabled{opacity:.45;cursor:not-allowed}
+  .lic{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#171a22}
+  .lichead{font-weight:800;font-size:15px}
+  .lic p{margin:4px 0 10px;font-size:13px;color:var(--muted)}
+  .licbtn{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px;padding:10px 12px;margin-top:8px;border-radius:10px;border:1px solid #3a3f52;background:#1d2029;color:var(--text);text-decoration:none;font-size:14px}
+  .licbtn span{color:var(--accent2);font-weight:700;white-space:nowrap}
+  .licbtn:hover{border-color:var(--accent)}
+  .licbtn.off{opacity:.45;pointer-events:none}
+  .licnote{margin-top:8px;font-size:12px;color:var(--muted)}
+  .licnote a{color:var(--accent)}
   .msg{min-height:20px;margin-top:10px;font-size:13px;color:var(--muted)}
   .msg.err{color:var(--err)}
   .sizebox{margin-top:18px;background:#11131a;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
@@ -130,7 +139,14 @@
     </div>
     <button class="btn" id="dl" disabled>Download STL</button>
     <div class="msg" id="msg">Loading…</div>
-    <div class="foot">Free for personal use, not for resale. Made by <a href="https://www.ayelit.com" target="_top">Aye! Lit Innovations</a>.</div>
+    <div class="lic">
+      <div class="lichead">Selling prints?</div>
+      <p>Downloads are free for personal use. To sell prints, get a commercial license.</p>
+      <a class="licbtn" id="licOne" href="https://www.ayelit.com/products/commercial-license-anamorphic-design" target="_top" rel="noopener"><b>This design</b><span>$5 one time</span></a>
+      <a class="licbtn" id="licAll" href="https://www.ayelit.com/products/commercial-license-single-file?variant=45731709780046" target="_top" rel="noopener"><b>Unlimited designs</b><span>$10 per month</span></a>
+      <div class="licnote">"This design" covers the exact words and settings shown above. <a href="https://www.ayelit.com/pages/stl-file-licenses" target="_top">License details</a></div>
+    </div>
+    <div class="foot">Made by <a href="https://www.ayelit.com" target="_top">Aye! Lit Innovations</a>.</div>
   </aside>
   <main class="view">
     <canvas id="c"></canvas>
@@ -398,6 +414,7 @@ async function rebuild() {
     current = { geometry: r.geometry, a, b };
     const bb = r.geometry.boundingBox, size = bb.getSize(new THREE.Vector3());
     box.copy(bb);
+    setLicense(a, b, opts, fsel);
     obb = orientedBox(r.geometry);
     lastSize = size.clone(); showSize();
     setMsg('');
@@ -414,6 +431,7 @@ async function rebuild() {
     else controls.target.copy(target);
   } catch (e) {
     setMsg(e.message || String(e), true);
+    $('licOne').classList.add('off');
     $('dl').disabled = true;
   } finally { $('busy').classList.remove('on'); }
 }
@@ -442,6 +460,22 @@ function postHeight() {
   if (h && h !== lastH) { lastH = h; window.parent.postMessage({ anamorphicHeight: h }, '*'); }
 }
 new ResizeObserver(postHeight).observe(document.body);
+
+// ---------- commercial license: checkout link that carries this design's details ----------
+const LIC_VARIANT = '45731716071502';
+function b64url(str) {
+  return btoa(unescape(encodeURIComponent(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function setLicense(a, b, opts, fsel) {
+  const fontName = fsel === 'custom' ? 'Custom upload' : $('font').selectedOptions[0].textContent;
+  const props = {
+    'Front word': a, 'Side word': b, 'Font': fontName,
+    'Letter height': opts.height + ' mm',
+    'Base': $('base').selectedOptions[0].textContent + (opts.base ? ', ' + opts.baseThickness + ' mm thick' : '')
+  };
+  $('licOne').href = 'https://www.ayelit.com/cart/' + LIC_VARIANT + ':1?properties=' + b64url(JSON.stringify(props));
+  $('licOne').classList.remove('off');
+}
 
 // ---------- start ----------
 resize();
