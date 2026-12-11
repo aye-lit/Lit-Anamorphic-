@@ -28,9 +28,13 @@
   .check input{accent-color:var(--accent);width:18px;height:18px}
   .btn{display:block;width:100%;padding:13px;border:0;border-radius:12px;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#1a1206;font-weight:800;font-size:16px;cursor:pointer;margin-top:18px}
   .btn:disabled{opacity:.45;cursor:not-allowed}
-  .lic{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#171a22}
-  .lichead{font-weight:800;font-size:15px}
-  .lic p{margin:4px 0 10px;font-size:13px;color:var(--muted)}
+  .uses{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#11131a;border:1px solid var(--line);padding:5px;border-radius:12px}
+  .uses button{border:0;background:transparent;color:var(--text);padding:8px 6px;min-height:52px;border-radius:8px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+  .uses button b{font-size:15px}.uses button span{font-size:12px;color:var(--muted)}
+  .uses button.on{background:var(--accent);color:#1a1206}.uses button.on span{color:#3a2408}
+  .usenote{margin-top:8px;font-size:13px;color:var(--muted)}
+  .lic{margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#171a22}
+  .lic p{margin:0 0 4px;font-size:13px;color:var(--muted)}
   .licbtn{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px;padding:10px 12px;margin-top:8px;border-radius:10px;border:1px solid #3a3f52;background:#1d2029;color:var(--text);text-decoration:none;font-size:14px}
   .licbtn span{color:var(--accent2);font-weight:700;white-space:nowrap}
   .licbtn:hover{border-color:var(--accent)}
@@ -137,15 +141,20 @@
       </div>
       <label class="check"><input id="dims" type="checkbox" checked> Show dimensions on the model</label>
     </div>
-    <button class="btn" id="dl" disabled>Download STL</button>
-    <div class="msg" id="msg">Loading…</div>
-    <div class="lic">
-      <div class="lichead">Selling prints?</div>
-      <p>Downloads are free for personal use. To sell prints, get a commercial license.</p>
+    <label>How will you use it?</label>
+    <div class="uses" role="group" aria-label="Use">
+      <button data-use="personal" class="on"><b>Personal</b><span>Free</span></button>
+      <button data-use="commercial"><b>Commercial</b><span>Selling prints</span></button>
+    </div>
+    <div class="lic" id="lic" hidden>
+      <p>To sell prints, pick a commercial license, then download your STL.</p>
       <a class="licbtn" id="licOne" href="https://www.ayelit.com/products/commercial-license-anamorphic-design" target="_top" rel="noopener"><b>This design</b><span>$5 one time</span></a>
       <a class="licbtn" id="licAll" href="https://www.ayelit.com/products/commercial-license-single-file?variant=45731709780046" target="_top" rel="noopener"><b>Unlimited designs</b><span>$10 per month</span></a>
-      <div class="licnote">"This design" covers the exact words and settings shown above. <a href="https://www.ayelit.com/pages/stl-file-licenses" target="_top">License details</a></div>
+      <div class="licnote">"This design" covers the exact words and settings above. <a href="https://www.ayelit.com/pages/stl-file-licenses" target="_top">License details</a></div>
     </div>
+    <div class="usenote" id="usenote">Free for personal use and gifts. Not for selling prints.</div>
+    <button class="btn" id="dl" disabled>Download STL</button>
+    <div class="msg" id="msg">Loading…</div>
     <div class="foot">Made by <a href="https://www.ayelit.com" target="_top">Aye! Lit Innovations</a>.</div>
   </aside>
   <main class="view">
@@ -476,6 +485,15 @@ function setLicense(a, b, opts, fsel) {
   $('licOne').href = 'https://www.ayelit.com/cart/' + LIC_VARIANT + ':1?properties=' + b64url(JSON.stringify(props));
   $('licOne').classList.remove('off');
 }
+
+// ---------- personal / commercial choice ----------
+function setUse(u) {
+  document.querySelectorAll('.uses button').forEach(b => b.classList.toggle('on', b.dataset.use === u));
+  $('lic').hidden = u !== 'commercial';
+  $('usenote').hidden = u === 'commercial';
+}
+document.querySelectorAll('.uses button').forEach(b => b.onclick = () => setUse(b.dataset.use));
+setUse('personal');
 
 // ---------- start ----------
 resize();
