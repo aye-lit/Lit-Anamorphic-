@@ -30,7 +30,15 @@
   .btn:disabled{opacity:.45;cursor:not-allowed}
   .msg{min-height:20px;margin-top:10px;font-size:13px;color:var(--muted)}
   .msg.err{color:var(--err)}
-  .stats{font-size:13px;color:var(--muted);margin-top:4px}
+  .sizebox{margin-top:18px;background:#11131a;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+  .sizehead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .sizehead span{font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}
+  .units{display:flex;gap:4px;background:#1d2029;border-radius:8px;padding:3px}
+  .units button{border:0;background:transparent;color:var(--text);font-weight:700;font-size:14px;padding:6px 12px;min-height:34px;border-radius:6px;cursor:pointer}
+  .units button.on{background:var(--accent);color:#1a1206}
+  .dims{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px;text-align:center}
+  .dims b{display:block;font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap}
+  .dims small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
   .upload{font-size:12px;color:var(--muted);margin-top:6px}
   .upload input{font-size:12px;color:var(--muted);max-width:100%}
   .view{position:relative;min-height:340px}
@@ -105,9 +113,18 @@
     <label>Base thickness</label>
     <div class="row"><input id="bt" type="range" min="1" max="6" step="0.5" value="2"><span class="val" id="btv"></span></div>
 
+    <div class="sizebox">
+      <div class="sizehead"><span>Print size</span>
+        <div class="units" role="group" aria-label="Units"><button data-u="mm" class="on">mm</button><button data-u="in">in</button></div>
+      </div>
+      <div class="dims">
+        <div><b id="sx">–</b><small>Width</small></div>
+        <div><b id="sz">–</b><small>Depth</small></div>
+        <div><b id="sy">–</b><small>Height</small></div>
+      </div>
+    </div>
     <button class="btn" id="dl" disabled>Download STL</button>
     <div class="msg" id="msg">Loading…</div>
-    <div class="stats" id="stats"></div>
     <div class="foot">Free for personal use, not for resale. Made by <a href="https://www.ayelit.com" target="_top">Aye! Lit Innovations</a>.</div>
   </aside>
   <main class="view">
@@ -239,12 +256,27 @@ $('ttf').onchange = (ev) => {
 };
 
 // ---------- UI ----------
-const fmt = { h: v => v + ' mm', bt: v => v + ' mm' };
-for (const id of Object.keys(fmt)) {
-  const el = $(id), out = $(id + 'v');
-  const upd = () => { out.textContent = fmt[id](el.value); };
-  el.addEventListener('input', () => { upd(); schedule(); }); upd();
+let unit = 'mm';
+try { if (localStorage.getItem('dv-unit') === 'in') unit = 'in'; } catch (e) {}
+const len = (mm) => unit === 'in' ? (mm / 25.4).toFixed(2) + ' in' : (+mm).toFixed(mm % 1 ? 1 : 0) + ' mm';
+let lastSize = null;
+function showSize() {
+  if (!lastSize) return;
+  const f = (v) => unit === 'in' ? (v / 25.4).toFixed(2) + '″' : v.toFixed(1);
+  $('sx').textContent = f(lastSize.x); $('sz').textContent = f(lastSize.z); $('sy').textContent = f(lastSize.y);
 }
+const sliders = ['h', 'bt'];
+const updSliders = () => sliders.forEach(id => { $(id + 'v').textContent = len($(id).value); });
+for (const id of sliders) $(id).addEventListener('input', () => { updSliders(); schedule(); });
+function setUnit(u) {
+  unit = u;
+  try { localStorage.setItem('dv-unit', u); } catch (e) {}
+  document.querySelectorAll('.units button').forEach(b => b.classList.toggle('on', b.dataset.u === u));
+  document.querySelector('.sizehead span').textContent = 'Print size (' + (u === 'in' ? 'inches' : 'mm') + ')';
+  updSliders(); showSize();
+}
+document.querySelectorAll('.units button').forEach(b => b.onclick = () => setUnit(b.dataset.u));
+setUnit(unit);
 for (const id of ['wa', 'wb']) $(id).addEventListener('input', schedule);
 for (const id of ['caps', 'base', 'font']) $(id).addEventListener('change', schedule);
 $('base').addEventListener('change', () => { $('bt').disabled = $('base').value === 'none'; });
@@ -272,7 +304,7 @@ async function rebuild() {
     mesh.geometry = r.geometry;
     current = { geometry: r.geometry, a, b };
     const bb = r.geometry.boundingBox, size = bb.getSize(new THREE.Vector3());
-    $('stats').textContent = `Size ${size.x.toFixed(1)} × ${size.z.toFixed(1)} mm footprint, ${size.y.toFixed(1)} mm tall · ${r.triangles.toLocaleString()} triangles`;
+    lastSize = size.clone(); showSize();
     setMsg(`Front reads “${a}”, side reads “${b}”.`);
     $('dl').disabled = false;
     // print bed grid + camera fit
