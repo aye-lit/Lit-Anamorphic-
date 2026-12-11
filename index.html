@@ -90,8 +90,6 @@
     <div class="row"><input id="h" type="range" min="10" max="100" step="1" value="30"><span class="val" id="hv"></span></div>
     <label>Letter width</label>
     <div class="row"><input id="w" type="range" min="50" max="110" step="1" value="80"><span class="val" id="wv"></span></div>
-    <label>Gap between letters</label>
-    <div class="row"><input id="g" type="range" min="0" max="10" step="0.5" value="2"><span class="val" id="gv"></span></div>
 
     <label for="base">Base (holds the letters together)</label>
     <select id="base">
@@ -247,7 +245,7 @@ $('ttf').onchange = (ev) => {
 };
 
 // ---------- UI ----------
-const fmt = { h: v => v + ' mm', w: v => v + '%', g: v => v + ' mm', bt: v => v + ' mm' };
+const fmt = { h: v => v + ' mm', w: v => v + '%', bt: v => v + ' mm' };
 for (const id of Object.keys(fmt)) {
   const el = $(id), out = $(id + 'v');
   const upd = () => { out.textContent = fmt[id](el.value); };
@@ -270,7 +268,7 @@ async function rebuild() {
   try { font = fsel === 'custom' ? customFont : await loadFont(fsel); }
   catch (e) { setMsg('Could not load the font. Check your connection.', true); return; }
   const H = +$('h').value;
-  const opts = { height: H, width: H * +$('w').value / 100, gap: +$('g').value, base: $('base').value !== 'none', baseStyle: $('base').value, baseThickness: +$('bt').value };
+  const opts = { height: H, width: H * +$('w').value / 100, gap: 2, base: $('base').value !== 'none', baseStyle: $('base').value, baseThickness: +$('bt').value };
   $('busy').classList.add('on');
   await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
   try {
