@@ -88,8 +88,6 @@
 
     <label>Letter height</label>
     <div class="row"><input id="h" type="range" min="10" max="100" step="1" value="30"><span class="val" id="hv"></span></div>
-    <label>Letter width</label>
-    <div class="row"><input id="w" type="range" min="50" max="110" step="1" value="80"><span class="val" id="wv"></span></div>
 
     <label for="base">Base (holds the letters together)</label>
     <select id="base">
@@ -245,7 +243,7 @@ $('ttf').onchange = (ev) => {
 };
 
 // ---------- UI ----------
-const fmt = { h: v => v + ' mm', w: v => v + '%', bt: v => v + ' mm' };
+const fmt = { h: v => v + ' mm', bt: v => v + ' mm' };
 for (const id of Object.keys(fmt)) {
   const el = $(id), out = $(id + 'v');
   const upd = () => { out.textContent = fmt[id](el.value); };
@@ -268,7 +266,7 @@ async function rebuild() {
   try { font = fsel === 'custom' ? customFont : await loadFont(fsel); }
   catch (e) { setMsg('Could not load the font. Check your connection.', true); return; }
   const H = +$('h').value;
-  const opts = { height: H, width: H * +$('w').value / 100, gap: 2, base: $('base').value !== 'none', baseStyle: $('base').value, baseThickness: +$('bt').value };
+  const opts = { height: H, gap: 2, base: $('base').value !== 'none', baseStyle: $('base').value, baseThickness: +$('bt').value };
   $('busy').classList.add('on');
   await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
   try {
@@ -338,7 +336,7 @@ Module().then(m => { m.setup(); wasm = m; rebuild(); })
 // the longer word all pair with the last letter of the shorter word, in a straight line (same as the Fusion method).
 function buildDualView(wasm, THREE, font, wordA, wordB, o) {
   const opts = Object.assign({
-    height: 30, width: 24, gap: 2, base: true, baseStyle: 'round', baseThickness: 2,
+    height: 30, width: null, gap: 2, base: true, baseStyle: 'round', baseThickness: 2,
     stretch: 1.6, curveSegments: 10
   }, o || {});
   const { CrossSection, Manifold } = wasm;
@@ -349,10 +347,7 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
     if (!A.length || !B.length) throw new Error('Type a word in both boxes.');
     if (A.every(c => c === ' ') || B.every(c => c === ' ')) throw new Error('Type a word in both boxes.');
     const n = A.length, m = B.length, H = opts.height, g = opts.gap;
-    const cx = opts.width + g, cz = cx;             // every letter gets the same slot
     const e = Math.max(0.2, H * 0.01);              // side letters a hair taller: no coplanar tops
-    const xc = i => (i + 0.5) * cx;                 // front letter i centre (x)
-    const zc = j => -(j + 0.5) * cz;                // side letter j centre (z)
 
     // glyph -> CrossSection fitted to x in [-w/2,w/2], y in [y0,y1]
     const glyph = (ch, w, y0, y1) => {
@@ -376,12 +371,30 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
       const bw = b.max[0] - b.min[0], bh = b.max[1] - b.min[1];
       const sy = (y1 - y0) / bh;
       // fill the slot width, but never stretch a letter wider than `stretch` x its natural shape
-      const sx = Math.min(w / bw, sy * opts.stretch);
+      const sx = auto ? sy : Math.min(w / bw, sy * opts.stretch); // auto: keep the font's own proportions
       return keep(keep(keep(cs.translate([-(b.min[0] + b.max[0]) / 2, -b.min[1]]))
         .scale([sx, sy])).translate([0, y0]));
     };
-    const ga = A.map(ch => ch === ' ' ? null : glyph(ch, cx - g, 0, H));
-    const gb = B.map(ch => ch === ' ' ? null : glyph(ch, cz - g, -e, H + e));
+    // slot widths: fixed width if given, otherwise each letter's own width at its natural
+    // proportions (like typing the word in Fusion), plus the gap
+    const auto = opts.width == null;
+    const natW = (ch) => {
+      if (ch === ' ') return H * 0.3;
+      const shapes = font.generateShapes(ch, 100);
+      if (!shapes.length) return H * 0.6;
+      const bx = new THREE.Box2();
+      for (const sh of shapes) for (const p of sh.extractPoints(opts.curveSegments).shape) bx.expandByPoint(p);
+      const bw = bx.max.x - bx.min.x, bh = bx.max.y - bx.min.y;
+      return bh > 0 ? bw * H / bh : H * 0.6;
+    };
+    const wA = A.map(ch => auto ? natW(ch) : opts.width), wB = B.map(ch => auto ? natW(ch) : opts.width);
+    const offA = [], offB = [];
+    wA.reduce((o, w, i) => (offA[i] = o + (w + g) / 2, o + w + g), 0);
+    wB.reduce((o, w, j) => (offB[j] = o + (w + g) / 2, o + w + g), 0);
+    const xc = i => offA[i];                        // front letter i centre (x)
+    const zc = j => -offB[j];                       // side letter j centre (z)
+    const ga = A.map((ch, i) => ch === ' ' ? null : glyph(ch, wA[i], 0, H));
+    const gb = B.map((ch, j) => ch === ' ' ? null : glyph(ch, wB[j], -e, H + e));
     A.forEach((ch, i) => { if (ch !== ' ' && !ga[i]) throw new Error(`This font has no shape for "${ch}".`); });
     B.forEach((ch, j) => { if (ch !== ' ' && !gb[j]) throw new Error(`This font has no shape for "${ch}".`); });
 
@@ -412,8 +425,8 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
     const parts = [], cells = [];
     for (const [i, j] of pairs) {
       if (!ga[i] || !gb[j]) continue;
-      const ma = keep(keep(ga[i].extrude(cz + 4, 0, 0, [1, 1], true)).translate([xc(i), 0, zc(j)]));
-      const mb = keep(keep(keep(gb[j].extrude(cx + 4, 0, 0, [1, 1], true)).transform(SIDE)).translate([xc(i), 0, zc(j)]));
+      const ma = keep(keep(ga[i].extrude(wB[j] + 6, 0, 0, [1, 1], true)).translate([xc(i), 0, zc(j)]));
+      const mb = keep(keep(keep(gb[j].extrude(wA[i] + 6, 0, 0, [1, 1], true)).transform(SIDE)).translate([xc(i), 0, zc(j)]));
       const piece = keep(ma.intersect(mb));
       if (piece.isEmpty()) continue;
       parts.push(piece);
@@ -423,7 +436,7 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
 
     if (opts.base) {
       const t = opts.baseThickness, ov = Math.min(0.6, H * 0.02);
-      const mg = opts.baseMargin != null ? opts.baseMargin : Math.min(3, Math.min(cx, cz) * 0.15);
+      const mg = opts.baseMargin != null ? opts.baseMargin : Math.min(3, H * 0.1);
       const style = opts.baseStyle || 'round';
       let bcs;
       if (style === 'rect' || style === 'round') {
@@ -435,7 +448,7 @@ function buildDualView(wasm, THREE, font, wordA, wordB, o) {
         const ux = Math.cos(ang), uy = Math.sin(ang);
         const corners = [];
         for (const [i, j] of cells) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-          const X = xc(i) + sx * (cx - g) / 2 - x0, Y = -zc(j) + sz * (cz - g) / 2 - y0;
+          const X = xc(i) + sx * wA[i] / 2 - x0, Y = -zc(j) + sz * wB[j] / 2 - y0;
           corners.push([X * ux + Y * uy, -X * uy + Y * ux]);
         }
         const pMin = Math.min(...corners.map(c => c[0])), pMax = Math.max(...corners.map(c => c[0]));
