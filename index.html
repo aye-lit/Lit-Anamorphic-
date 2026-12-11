@@ -292,6 +292,11 @@ function drawDims() {
     const P = (uu, vv, y) => new THREE.Vector3(o.cx, y, o.cz).addScaledVector(u, uu).addScaledVector(n, vv);
     addDim(P(o.uMin, sideV, 0), P(o.uMax, sideV, 0), nOut.clone().multiplyScalar(t), nOut.clone().multiplyScalar(off * 1.1), o.uMax - o.uMin, 'w');
     const nearV = n.dot(toCam) >= 0 ? o.vMax : o.vMin;
+    // depth (width of the base, across the model): at the left-hand end, label under its front end
+    const startU = endU === o.uMax ? o.uMin : o.uMax, sOut = uOut.clone().negate();
+    const dU = startU + Math.sign(startU - endU) * off;
+    const dA = P(dU, o.vMin, 0), dB = P(dU, o.vMax, 0), front = nearV === o.vMax ? dB : dA;
+    addDim(dA, dB, sOut.clone().multiplyScalar(t), front.clone().sub(dA.clone().add(dB).multiplyScalar(0.5)).add(new THREE.Vector3(0, -off * 0.2, 0)), o.vMax - o.vMin, 'd', [0.5, 0]);
     // height: upright line at the right-hand end, front corner, label on the inside
     const hp = P(endU, nearV + Math.sign(nearV - (o.vMin + o.vMax) / 2) * off, 0);
     addDim(hp, hp.clone().setY(b.max.y), uOut.clone().multiplyScalar(t), new THREE.Vector3(0, b.max.y / 2 + off * 0.3, 0), size.y, 'h', [0.5, 1]); // label sits on top of the line
